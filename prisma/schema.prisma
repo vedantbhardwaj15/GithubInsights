@@ -1,0 +1,183 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+//everything event 
+model WebhookEvent{
+  id                String @id @default(uuid())
+  deliveryId        String? @unique @map("delivery_id")
+  eventType         String @map("event_type")
+  
+  repository        Repository? @relation(fields: [repositoryId], references: [id])
+  repositoryId      String? @map("repository_id")
+
+  status            EventStatus @default(RECEIVED)
+  receivedAt        DateTime @default (now()) @map("received_at")
+  processedAt       DateTime? @map("processedAt")
+
+  rawPayload        Json @map("raw_payload")
+
+  pushEvents        PushEvent[]
+  issueEvents       IssueEvent[]
+  prEvents          PullRequestEvent[]
+
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@map("webhook_events")
+  @@index([eventType, receivedAt])
+  @@index([repositoryId, receivedAt])
+  @@index([status])
+}
+
+model Repository{
+  id              String @id @default(uuid())
+  githubId        Int @unique @map("github_id")
+  name            String 
+  fullname        String @unique @map("full_name")
+  description     String?
+  isPrivate       Boolean @default(false) @map("is_private")
+  defaultBranch   String? @map("default_branch")
+
+  ownerId         String? @map("string_id")
+  owner           User? @relation(fields: [ownerId], references:[id])
+
+  //Relationships
+  webhookEvents   WebhookEvent[]
+  pushEvents      PushEvent[]
+  issueEvents     IssueEvent[]
+  prEvents        PullRequestEvent[]
+
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@map("repositories")
+  @@index([fullname])
+}
+
+model User{
+  id              String @id  @default(uuid())
+  githubId        Int @unique @map("github_id")
+  login           String @unique
+  name            String?
+  email           String?
+  avatarUrl       String? @map("avatar_url")
+
+  //Relationships
+  ownedRepos      Repository[]
+  pushEvents      PushEvent[]
+  createdIssues   IssueEvent[] @relation("IssueCreator")
+  assignedIssues  IssueEvent[] @relation("IssueAssignee")
+  createdPRs      PullRequestEvent[] @relation("PRCreator")
+
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_At")
+
+  @@map("users")
+  @@index([login])
+}
+
+
+model PushEvent{
+  id               String @id @default(uuid())
+  webhookEvent     WebhookEvent @relation(fields:[webhookEventId], references:[id])
+  webhookEventId   String @map("webhook_event_id")
+
+  repository       Repository @relation(fields:[repositoryId], references:[id])
+  repositoryId     String @map("repository_id")
+  
+  pusher           User? @relation(fields:[pusherId], references: [id])
+  pusherId         String? @map("pusher_id")
+
+  ref              String //branch or tags
+  beforeSha        String @map("before_sha")
+  afterSha         String @map("after_sha")
+  commitCount      Int @map("commit_counts")
+  isForced         Boolean @default(false) @map("is_forced")
+
+  createdAt        DateTime @default(now()) @map("created_at")
+  
+  @@map("push_events")
+  @@index([repositoryId, createdAt])
+  @@index([pusherId])
+  @@index([ref])
+}
+
+model IssueEvent{
+  id                String @id @default(uuid())
+  webhookEvent     WebhookEvent @relation(fields:[webhookEventId], references:[id], onDelete: Cascade)
+  webhookEventId   String @map("webhook_event_id")
+
+  repository       Repository @relation(fields:[repositoryId], references:[id])
+  repositoryId     String @map("repository_id")  
+
+  issueNumber      Int @map("issue_number")
+  action           String // opened, closed, edited, etc..
+  title            String
+  body             String?
+  state            String? //open, closed
+
+  creatorId        String? @map("creator_id")
+  creator          User? @relation("IssueCreator", fields:[creatorId], references: [id])
+
+  assigneeId      String? @map("assignee_id")
+  assignee        User? @relation("IssueAssignee",fields:[assigneeId], references: [id])
+
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@map("issue_events")
+  @@index([repositoryId, createdAt])
+  @@index([action])
+  @@index([state])
+  @@unique([repositoryId, issueNumber, action, createdAt])
+}
+
+model PullRequestEvent{
+  id              String @id @default(uuid())
+  webhookEvent     WebhookEvent @relation(fields:[webhookEventId], references:[id], onDelete: Cascade)
+  webhookEventId   String @map("webhook_event_id")
+
+  repository       Repository @relation(fields:[repositoryId], references:[id])
+  repositoryId     String @map("repository_id")  
+
+  prNumber         Int @map("pr_number")
+  action           String // opened, closed, merged, etc..
+  title            String
+  body             String?
+  state            String? // opened, closed
+  isMerged         Boolean @default(false) @map("is_merged")
+
+  creatorId        String? @map("creator_id")
+  creator          User? @relation ("PRCreator", fields:[creatorId], references: [id])
+
+  baseBranch       String @map("base_branch")
+  headBranch       String @map("head_branch")
+
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@map("pull_request_events")
+  @@index([repositoryId, createdAt])
+  @@index([action])
+  @@index([state])
+  @@unique([repositoryId, prNumber, action, createdAt])
+}
+
+enum EventStatus{
+  RECEIVED
+  PROCESSING
+  PROCESSED 
+  FAILED
+}
