@@ -48,7 +48,11 @@ initializeServices();
 app.use(helmet()); //security headers
 app.use(cors());
 app.use(morgan('combined')); //request logging
-app.use(express.json({limit:'10mb'}));
+app.use(express.json({
+  verify: (req, res, buf) => {
+    req.rawBody = buf;
+  }
+}));
 // app.use(bodyParser.json());
 // app.use(bodyParser.urlencoded({ extended: true }));
 
